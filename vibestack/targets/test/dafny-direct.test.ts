@@ -435,6 +435,46 @@ for x in values:
     }
   }, 180_000);
 
+  it.concurrent("compareSpecs simulates a state holding a list of records without indexing past its end", async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-compare-rows-test-"));
+    try {
+      const rows = (title: string, added: string) => [
+        `# ${title}`,
+        "",
+        "## Ops",
+        "",
+        "### Add a row",
+        "",
+        "```quint",
+        "type Row = { n: int }",
+        "type State = { rows: List[Row] }",
+        "pure val initial: State = { rows: [] }",
+        `pure def add(s: State): State = { rows: s.rows.append({ n: ${added} }) }`,
+        "pure def canAdd(s: State): bool = s.rows.length() < 3",
+        "pure def alwaysBounded(s: State): bool = s.rows.length() <= 3",
+        "```",
+        "",
+      ].join("\n");
+      const v1 = path.join(scratch, "v1.md");
+      const v2Eq = path.join(scratch, "v2-eq.md");
+      const v2Div = path.join(scratch, "v2-div.md");
+      fs.writeFileSync(v1, rows("Rows V1", "s.rows.length()"));
+      fs.writeFileSync(v2Eq, rows("Rows V2 (Equivalent)", "s.rows.length() + 0"));
+      fs.writeFileSync(v2Div, rows("Rows V2 (Divergent)", "s.rows.length() + 1"));
+
+      const [eqRes, divRes] = await Promise.all([
+        compareSpecs(v1, v2Eq, { samples: 50, steps: 5, prove: false }),
+        compareSpecs(v1, v2Div, { samples: 50, steps: 5, prove: false }),
+      ]);
+      expect(eqRes.equivalent).toBe(true);
+      expect(eqRes.simulation?.ok).toBe(true);
+      expect(divRes.equivalent).toBe(false);
+      expect(divRes.simulation?.ok).toBe(false);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it.concurrent("mutateSpec distinguishes load-bearing (killed) vs redundant (survived) conjuncts", async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-mutate-test-"));
     try {
