@@ -16,6 +16,7 @@ import {
   classifyUnsubscribeMethod,
   crossChannelContextProvider,
   curateEmailCandidates,
+  executeInboxQueueOperation,
   emailDraftAnswer,
   extractAsciiEmailAddress,
   gmailTransportOf,
@@ -1277,6 +1278,18 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const summaryItem = (id: string, receivedAt: string) => ({ id, platform: "gmail" as const, channel: "inbox", senderName: "Ana", snippet: "hi", receivedAt })
   assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date"), summaryItem("old", "2026-12-10T00:00:00.000Z"), summaryItem("new", "2026-12-11T00:00:00.000Z")], ["gmail"]), [{ platform: "gmail", count: 3, latestAt: "2026-12-11T00:00:00.000Z" }])
   assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date")], ["gmail"]), [{ platform: "gmail", count: 1, latestAt: null }])
+
+  const scopeRuntime = try ownerRuntime("inbox-pending-scope-agent")
+  setInboxFetchers(scopeRuntime, { gmail: async () => [] })
+  const scopeRepo = new InboxRepository(String(scopeRuntime.agentId))
+  const infoEntry = scopeRepo.storeTriage({ source: "gmail", sourceMessageId: "scope-info-1", channelName: "inbox", channelType: "dm", classification: "info", urgency: "low", confidence: 0.8, snippet: "FYI" })
+  const urgentOnly = try executeInboxQueueOperation({ runtime: scopeRuntime, subaction: "triage", params: { classification: "urgent", platforms: ["gmail"] }, authorization: { kind: "route", send: false } })
+  assert.notInclude(urgentOnly.text, "no unresolved items pending")
+  assert.include(urgentOnly.text, "1 unresolved")
+  assert.isTrue(scopeRepo.snoozeUntil(infoEntry.id, "2999-01-01T00:00:00.000Z"))
+  const snoozedOnly = try executeInboxQueueOperation({ runtime: scopeRuntime, subaction: "triage", params: { platforms: ["gmail"] }, authorization: { kind: "route", send: false } })
+  assert.notInclude(snoozedOnly.text, "no unresolved items pending")
+  assert.include(snoozedOnly.text, "1 unresolved")
 
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))
